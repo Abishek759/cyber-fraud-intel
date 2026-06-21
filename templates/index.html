@@ -1,0 +1,438 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Cyber Fraud Intelligence Console — Kerala Police</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/vis-network@9.1.9/standalone/umd/vis-network.min.js"></script>
+  <style>
+    body { background: #080c18; font-family: 'Segoe UI', system-ui, sans-serif; }
+    #graph-container { height: 360px; background: #0d1424; border-radius: 8px; border: 1px solid #1e2d4a; }
+    ::-webkit-scrollbar { width: 4px; }
+    ::-webkit-scrollbar-thumb { background: #1e3a5f; border-radius: 2px; }
+    .urgency-CRITICAL { background: #ef4444; }
+    .urgency-HIGH     { background: #f97316; }
+    .urgency-MEDIUM   { background: #eab308; color: #111 !important; }
+    .urgency-LOW      { background: #22c55e; color: #111 !important; }
+    .urgency-bar-CRITICAL { background: linear-gradient(90deg, #7f1d1d, #ef4444); }
+    .urgency-bar-HIGH     { background: linear-gradient(90deg, #7c2d12, #f97316); }
+    .urgency-bar-MEDIUM   { background: linear-gradient(90deg, #713f12, #eab308); }
+    .urgency-bar-LOW      { background: linear-gradient(90deg, #14532d, #22c55e); }
+    .card { background: #0f1629; border: 1px solid #1e2d4a; border-radius: 10px; }
+    .btn-chip {
+      background: #131d35; border: 1px solid #1e3a5f; color: #93c5fd;
+      padding: 6px 14px; border-radius: 20px; cursor: pointer; font-size: 13px;
+      transition: all 0.2s;
+    }
+    .btn-chip:hover { background: #1e3a5f; border-color: #3b82f6; color: #fff; }
+    .btn-chip.active { background: #1d4ed8; border-color: #3b82f6; color: #fff; }
+    .triage-card {
+      background: #0f1629; border: 1px solid #1e2d4a; border-radius: 8px;
+      padding: 10px 12px; cursor: pointer; transition: all 0.15s;
+    }
+    .triage-card:hover { border-color: #3b82f6; background: #131d35; }
+    .triage-card.active { border-color: #3b82f6; background: #1a2744; }
+    input, textarea, select {
+      background: #0a1020; border: 1px solid #1e2d4a; color: #e5e7eb;
+      border-radius: 6px; padding: 8px 10px; font-size: 13px; outline: none;
+    }
+    input:focus, textarea:focus, select:focus { border-color: #3b82f6; }
+    .pipeline-step { font-size: 12px; color: #6ee7b7; font-family: monospace; }
+    .freeze-meter { height: 8px; border-radius: 4px; background: #1e2d4a; overflow: hidden; }
+    .freeze-bar { height: 100%; border-radius: 4px; transition: width 0.6s ease; }
+    @keyframes pulse-ring { 0%,100%{opacity:1} 50%{opacity:.5} }
+    .ring-badge { animation: pulse-ring 2s ease-in-out infinite; }
+  </style>
+</head>
+<body class="text-gray-100 min-h-screen overflow-hidden">
+
+<!-- ── Header ─────────────────────────────────────────────────────── -->
+<header class="flex items-center justify-between px-5 py-3 border-b border-[#1e2d4a]" style="background:#080c18">
+  <div class="flex items-center gap-3">
+    <div class="w-9 h-9 rounded-full flex items-center justify-center text-lg font-bold" style="background:#1d4ed8">KP</div>
+    <div>
+      <div class="text-xs text-blue-400 font-semibold tracking-widest uppercase">Kerala Police</div>
+      <div class="text-sm font-bold text-white leading-tight">Cyber Fraud Intelligence Console</div>
+    </div>
+  </div>
+  <div class="flex items-center gap-4">
+    <div class="text-xs text-gray-500">Kerala lost <span class="text-red-400 font-bold">₹1,200 Cr</span> to cyber fraud in 3 years</div>
+    <div class="px-3 py-1 rounded-full text-xs font-bold text-white" style="background:#7c3aed">HacKP 2025</div>
+    <div id="clock" class="text-xs text-gray-400 font-mono"></div>
+  </div>
+</header>
+
+<!-- ── Main Layout ─────────────────────────────────────────────────── -->
+<main class="grid gap-3 p-3" style="grid-template-columns:290px 1fr 380px; height:calc(100vh - 57px);">
+
+  <!-- ── LEFT: Triage Queue ─────────────────────────────────────────── -->
+  <aside class="flex flex-col gap-2 overflow-hidden">
+    <div class="flex items-center justify-between px-1">
+      <span class="text-xs font-bold tracking-widest text-gray-400 uppercase">Triage Queue</span>
+      <span id="queue-count" class="text-xs text-gray-600"></span>
+    </div>
+    <div id="triage-queue" class="flex flex-col gap-2 overflow-y-auto pr-1" style="height:calc(100vh - 90px)">
+      <div class="text-center text-gray-600 text-xs mt-8">Loading...</div>
+    </div>
+  </aside>
+
+  <!-- ── CENTER: Graph + Submit ──────────────────────────────────────── -->
+  <section class="flex flex-col gap-3 overflow-hidden">
+
+    <!-- Sample chips + new complaint toggle -->
+    <div class="flex items-center gap-2 flex-wrap">
+      <span class="text-xs text-gray-500 mr-1">Quick demo:</span>
+      <button class="btn-chip" onclick="loadSample('CMP001')">Gulf Job Scam</button>
+      <button class="btn-chip" onclick="loadSample('CMP004')">KSEB Bill Scam</button>
+      <button class="btn-chip" onclick="loadSample('CMP007')">Investment Scam</button>
+      <button class="btn-chip" onclick="toggleNewForm()" id="new-toggle">+ New Complaint</button>
+      <button class="btn-chip ml-auto" onclick="refreshAll()" title="Refresh">↻ Refresh</button>
+    </div>
+
+    <!-- New complaint form -->
+    <div id="new-form" class="card p-3 hidden">
+      <div class="text-xs font-bold text-blue-400 mb-2 uppercase tracking-wider">New Complaint Investigation</div>
+      <textarea id="nf-text" rows="3" class="w-full mb-2" placeholder="Enter complaint text in Malayalam or English…"></textarea>
+      <div class="flex gap-2">
+        <input id="nf-victim" placeholder="Victim name" class="flex-1 min-w-0" />
+        <input id="nf-amount" placeholder="₹ Amount" type="number" class="w-28" />
+        <select id="nf-district" class="w-36">
+          <option value="">District</option>
+          <option>Ernakulam</option><option>Thrissur</option><option>Kozhikode</option>
+          <option>Thiruvananthapuram</option><option>Kannur</option><option>Palakkad</option>
+          <option>Malappuram</option><option>Kottayam</option><option>Kollam</option>
+          <option>Alappuzha</option><option>Wayanad</option><option>Idukki</option>
+          <option>Pathanamthitta</option><option>Kasaragod</option>
+        </select>
+        <button onclick="submitNew()"
+          class="px-4 py-2 rounded-lg text-sm font-bold text-white transition-all"
+          style="background:#1d4ed8"
+          onmouseover="this.style.background='#1e40af'"
+          onmouseout="this.style.background='#1d4ed8'">
+          Investigate →
+        </button>
+      </div>
+    </div>
+
+    <!-- Network graph -->
+    <div class="card flex-1 p-3 flex flex-col gap-2 overflow-hidden">
+      <div class="flex items-center justify-between">
+        <span class="text-xs font-bold text-gray-400 uppercase tracking-wider">Fraud Network Graph</span>
+        <div class="flex items-center gap-3 text-xs text-gray-500">
+          <span><span class="text-blue-400 font-bold">●</span> Complaint</span>
+          <span><span class="text-green-400 font-bold">◆</span> UPI</span>
+          <span><span class="text-orange-400 font-bold">■</span> Account</span>
+          <span><span class="text-yellow-400 font-bold">▲</span> Phone</span>
+        </div>
+      </div>
+      <div id="graph-container" class="flex-1"></div>
+    </div>
+
+  </section>
+
+  <!-- ── RIGHT: Investigation Panel ────────────────────────────────── -->
+  <aside class="card flex flex-col overflow-hidden">
+    <div id="inv-panel" class="flex flex-col gap-0 overflow-y-auto h-full p-4">
+      <div class="text-center mt-20">
+        <div class="text-4xl mb-3">🔍</div>
+        <div class="text-gray-400 text-sm">Select a complaint from the queue</div>
+        <div class="text-gray-600 text-xs mt-1">or click a node in the graph</div>
+      </div>
+    </div>
+  </aside>
+
+</main>
+
+<script>
+// ── State ───────────────────────────────────────────────────────────────
+let network = null;
+let activeId = null;
+
+// ── Clock ───────────────────────────────────────────────────────────────
+function updateClock() {
+  const now = new Date();
+  document.getElementById('clock').textContent =
+    now.toLocaleTimeString('en-IN', { hour12: false });
+}
+setInterval(updateClock, 1000);
+updateClock();
+
+// ── Bootstrap ───────────────────────────────────────────────────────────
+async function init() {
+  await Promise.all([loadQueue(), loadGraph()]);
+}
+
+// ── Triage Queue ────────────────────────────────────────────────────────
+async function loadQueue() {
+  const data = await fetchJSON('/api/complaints');
+  if (!data) return;
+  document.getElementById('queue-count').textContent = `${data.length} cases`;
+  const container = document.getElementById('triage-queue');
+  container.innerHTML = '';
+  data.forEach(c => {
+    const card = document.createElement('div');
+    card.className = 'triage-card' + (c.id === activeId ? ' active' : '');
+    card.id = `tq-${c.id}`;
+    card.onclick = () => loadInvestigation(c.id);
+
+    const ringBadge = c.ring_size > 1
+      ? `<span class="ring-badge text-xs px-2 py-0.5 rounded-full font-bold ml-1" style="background:#7c3aed">RING ×${c.ring_size}</span>`
+      : '';
+    const uBg = { CRITICAL:'#ef4444', HIGH:'#f97316', MEDIUM:'#eab308', LOW:'#22c55e' }[c.urgency] || '#6b7280';
+    const uTxt = ['MEDIUM','LOW'].includes(c.urgency) ? '#111' : '#fff';
+
+    card.innerHTML = `
+      <div class="flex items-center gap-1 mb-1">
+        <span class="text-xs font-bold px-2 py-0.5 rounded"
+          style="background:${uBg};color:${uTxt}">${c.urgency}</span>
+        ${ringBadge}
+        <span class="text-xs text-gray-500 ml-auto">${c.id}</span>
+      </div>
+      <div class="text-sm font-semibold text-white truncate">${c.victim_name}</div>
+      <div class="text-xs text-gray-400 truncate">${c.fraud_type} · ${c.district}</div>
+      <div class="flex items-center justify-between mt-1">
+        <span class="text-sm font-bold text-green-400">₹${(c.amount_lost||0).toLocaleString('en-IN')}</span>
+        <span class="text-xs font-mono" style="color:${uBg}">${c.freeze_window}</span>
+      </div>
+    `;
+    container.appendChild(card);
+  });
+}
+
+// ── Network Graph ────────────────────────────────────────────────────────
+async function loadGraph() {
+  const data = await fetchJSON('/api/graph');
+  if (!data) return;
+
+  const container = document.getElementById('graph-container');
+
+  const nodes = new vis.DataSet(data.nodes.map(n => ({
+    ...n,
+    font: { color: '#e5e7eb', size: 11 },
+  })));
+  const edges = new vis.DataSet(data.edges.map(e => ({
+    ...e, color: { color: '#1e3a5f', highlight: '#60a5fa' }, width: 2,
+    smooth: { type: 'continuous' }
+  })));
+
+  const options = {
+    groups: {
+      complaint: { shape:'dot', size:26 },
+      upis:     { shape:'diamond', size:20, color:{ background:'#064e3b', border:'#10b981', highlight:{background:'#065f46',border:'#34d399'} } },
+      accounts: { shape:'square',  size:18, color:{ background:'#7c2d12', border:'#f97316', highlight:{background:'#9a3412',border:'#fb923c'} } },
+      phones:   { shape:'triangle',size:18, color:{ background:'#713f12', border:'#eab308', highlight:{background:'#854d0e',border:'#facc15'} } },
+    },
+    physics: {
+      stabilization: { enabled:true, iterations:250 },
+      barnesHut: { gravitationalConstant:-6000, centralGravity:0.25, springLength:130, springConstant:0.04 },
+    },
+    interaction: { hover:true, tooltipDelay:150, zoomView:true, dragView:true },
+  };
+
+  if (network) network.destroy();
+  network = new vis.Network(container, { nodes, edges }, options);
+
+  network.on('click', params => {
+    if (params.nodes.length > 0) {
+      const nid = params.nodes[0];
+      if (!nid.includes(':')) loadInvestigation(nid);
+    }
+  });
+}
+
+// ── Investigation ─────────────────────────────────────────────────────────
+async function loadInvestigation(id) {
+  activeId = id;
+  document.querySelectorAll('.triage-card').forEach(c => c.classList.remove('active'));
+  const tqCard = document.getElementById(`tq-${id}`);
+  if (tqCard) tqCard.classList.add('active');
+
+  document.querySelectorAll('.btn-chip').forEach(b => b.classList.remove('active'));
+
+  showLoading(id);
+  const data = await fetchJSON(`/api/investigate/${id}`);
+  if (data) renderInvestigation(data);
+}
+
+async function loadSample(id) {
+  document.querySelectorAll('.btn-chip').forEach(b => {
+    b.classList.toggle('active', b.textContent.trim() !== '+ New Complaint' && b.onclick && b.onclick.toString().includes(id));
+  });
+  await loadInvestigation(id);
+}
+
+function showLoading(id) {
+  document.getElementById('inv-panel').innerHTML = `
+    <div class="flex flex-col items-center justify-center h-full gap-3">
+      <div class="text-blue-400 text-2xl animate-spin">⟳</div>
+      <div class="text-gray-400 text-sm">Running pipeline for ${id}…</div>
+      <div class="text-xs text-gray-600">extract → link → score → brief</div>
+    </div>`;
+}
+
+function renderInvestigation(d) {
+  const c = d.complaint || {};
+  const score = d.score || {};
+  const ring = d.ring;
+  const ids = d.identifiers || {};
+  const log = d.pipeline_log || [];
+  const urgency = score.urgency || 'LOW';
+  const details = score.details || {};
+
+  const uColor = { CRITICAL:'#ef4444', HIGH:'#f97316', MEDIUM:'#eab308', LOW:'#22c55e' }[urgency] || '#6b7280';
+  const pct = details.urgency_pct || score.score || 0;
+
+  const idRows = [
+    ...( ids.upis||[] ).map(v => `<div class="flex items-center gap-2 text-xs py-1 border-b border-[#1a2744]"><span class="text-green-400">◆ UPI</span><span class="font-mono text-white">${v}</span></div>`),
+    ...( ids.phones||[] ).map(v => `<div class="flex items-center gap-2 text-xs py-1 border-b border-[#1a2744]"><span class="text-yellow-400">▲ Phone</span><span class="font-mono text-white">${v}</span></div>`),
+    ...( ids.accounts||[] ).map(v => `<div class="flex items-center gap-2 text-xs py-1 border-b border-[#1a2744]"><span class="text-orange-400">■ Acct</span><span class="font-mono text-white">${v}</span></div>`),
+    ...( ids.urls||[] ).map(v => `<div class="flex items-center gap-2 text-xs py-1 border-b border-[#1a2744]"><span class="text-purple-400">🔗 URL</span><span class="font-mono text-gray-300 truncate">${v}</span></div>`),
+  ];
+
+  const ringBlock = ring ? `
+    <div class="rounded-lg p-3 mb-3" style="background:#1a0a2e;border:1px solid #7c3aed">
+      <div class="flex items-center gap-2 mb-2">
+        <span class="ring-badge text-xs font-bold px-2 py-0.5 rounded-full" style="background:#7c3aed">RING DETECTED ×${ring.size}</span>
+      </div>
+      <div class="text-xs text-gray-300">Hub: <span class="font-mono text-purple-300 font-bold">${ring.hub_account || '—'}</span></div>
+      <div class="text-xs text-gray-400 mt-1">Shared via: ${ring.shared_identifiers.slice(0,2).map(s=>`<span class="font-mono text-purple-300">${s.value}</span>`).join(', ')}</div>
+      <div class="text-xs text-gray-500 mt-1">Linked complaints: ${ring.complaint_ids.join(', ')}</div>
+    </div>` : `
+    <div class="rounded-lg p-3 mb-3" style="background:#0f1f0f;border:1px solid #166534">
+      <div class="text-xs text-green-400 font-bold mb-1">Isolated Case</div>
+      <div class="text-xs text-gray-400">No ring links yet — will auto-link if matches appear.</div>
+    </div>`;
+
+  const freezeTarget = [...(ids.upis||[]), ...(ids.accounts||[]), ...(ids.phones||[])][0];
+
+  document.getElementById('inv-panel').innerHTML = `
+    <!-- Freeze window meter -->
+    <div class="mb-4">
+      <div class="flex items-center justify-between mb-1">
+        <span class="text-xs font-bold tracking-wider uppercase" style="color:${uColor}">${urgency}</span>
+        <span class="text-xs font-mono text-gray-400">${score.score}/100</span>
+      </div>
+      <div class="freeze-meter">
+        <div class="freeze-bar urgency-bar-${urgency}" style="width:${pct}%"></div>
+      </div>
+      <div class="text-xs mt-1 font-bold" style="color:${uColor}">⏱ ${details.freeze_window || '?'}</div>
+    </div>
+
+    <!-- Complaint meta -->
+    <div class="grid grid-cols-2 gap-x-4 gap-y-1 mb-4 text-xs">
+      <div class="text-gray-500">Victim</div>      <div class="text-white font-semibold">${c.victim_name || '—'}</div>
+      <div class="text-gray-500">District</div>    <div class="text-white">${c.district || '—'}</div>
+      <div class="text-gray-500">Fraud type</div>  <div class="text-white">${c.fraud_type || '—'}</div>
+      <div class="text-gray-500">Amount lost</div> <div class="text-green-400 font-bold">₹${(c.amount_lost||0).toLocaleString('en-IN')}</div>
+      <div class="text-gray-500">Case ID</div>     <div class="font-mono text-blue-300">${d.complaint_id}</div>
+    </div>
+
+    <!-- Ring info -->
+    ${ringBlock}
+
+    <!-- Identifiers -->
+    <div class="mb-4">
+      <div class="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Identifiers Extracted</div>
+      <div class="rounded-lg overflow-hidden" style="background:#0a1020;border:1px solid #1e2d4a">
+        ${idRows.length ? idRows.join('') : '<div class="text-xs text-gray-600 p-2">None extracted</div>'}
+      </div>
+    </div>
+
+    <!-- Pipeline log -->
+    <div class="mb-4">
+      <div class="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Agent Pipeline Log</div>
+      <div class="rounded-lg p-3 text-xs font-mono space-y-1" style="background:#040810;border:1px solid #1e2d4a">
+        ${log.map(l => `<div class="pipeline-step">${escHtml(l)}</div>`).join('')}
+      </div>
+    </div>
+
+    <!-- Briefing -->
+    <div class="mb-4">
+      <div class="text-xs font-bold text-gray-400 uppercase tracking-wider mb-2">Officer Briefing</div>
+      <div class="text-sm text-gray-200 leading-relaxed rounded-lg p-3" style="background:#0a1020;border:1px solid #1e2d4a">
+        ${(d.briefing||'').split('\n\n').map(p=>`<p class="mb-2 last:mb-0">${escHtml(p)}</p>`).join('')}
+      </div>
+    </div>
+
+    <!-- Action button -->
+    ${freezeTarget ? `
+    <button onclick="alert('Freeze request logged for: ${freezeTarget}\\nContact NPCI nodal officer immediately.')"
+      class="w-full py-3 rounded-lg font-bold text-white text-sm transition-all"
+      style="background:linear-gradient(135deg,#991b1b,#ef4444)"
+      onmouseover="this.style.opacity='0.85'" onmouseout="this.style.opacity='1'">
+      🔒 FREEZE ${freezeTarget} NOW
+    </button>` : ''}
+  `;
+}
+
+// ── New Complaint Form ───────────────────────────────────────────────────
+function toggleNewForm() {
+  const f = document.getElementById('new-form');
+  f.classList.toggle('hidden');
+  const btn = document.getElementById('new-toggle');
+  btn.classList.toggle('active', !f.classList.contains('hidden'));
+}
+
+async function submitNew() {
+  const text = document.getElementById('nf-text').value.trim();
+  if (!text) { alert('Please enter complaint text.'); return; }
+
+  const body = {
+    complaint_text: text,
+    victim_name: document.getElementById('nf-victim').value.trim() || 'Unknown',
+    amount_lost: parseInt(document.getElementById('nf-amount').value) || 0,
+    district: document.getElementById('nf-district').value || 'Unknown',
+  };
+
+  document.getElementById('new-form').classList.add('hidden');
+  document.getElementById('new-toggle').classList.remove('active');
+
+  const panel = document.getElementById('inv-panel');
+  panel.innerHTML = `
+    <div class="flex flex-col items-center justify-center h-full gap-4">
+      <div class="text-blue-400 text-3xl animate-spin">⟳</div>
+      <div class="text-gray-300 text-sm font-semibold">Running investigation pipeline…</div>
+      <div class="text-xs text-gray-500 space-y-1 text-center">
+        <div>⟳ Extracting identifiers…</div>
+        <div>⟳ Linking to graph…</div>
+        <div>⟳ Scoring urgency…</div>
+        <div>⟳ Generating briefing…</div>
+      </div>
+    </div>`;
+
+  const data = await fetchJSON('/api/investigate', { method:'POST', body:JSON.stringify(body),
+    headers:{'Content-Type':'application/json'} });
+  if (data) {
+    activeId = data.complaint_id;
+    renderInvestigation(data);
+    await Promise.all([loadQueue(), loadGraph()]);
+  }
+}
+
+// ── Helpers ──────────────────────────────────────────────────────────────
+async function refreshAll() {
+  await Promise.all([loadQueue(), loadGraph()]);
+}
+
+async function fetchJSON(url, opts) {
+  try {
+    const r = await fetch(url, opts);
+    return await r.json();
+  } catch(e) {
+    console.error(e);
+    return null;
+  }
+}
+
+function escHtml(s) {
+  return String(s)
+    .replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
+    .replace(/"/g,'&quot;');
+}
+
+// ── Start ─────────────────────────────────────────────────────────────────
+init();
+</script>
+</body>
+</html>
